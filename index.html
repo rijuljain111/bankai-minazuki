@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bankai: Minazuki — Gesture-Triggered Crimson Portal</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <video id="webcam" autoplay playsinline muted hidden></video>
+  <canvas id="glCanvas"></canvas>
+
+  <!-- Minimal Corner HUD -->
+  <div class="hud" id="hud">
+    <div class="hud-tl">
+      <div class="brand">BANKAI :: MINAZUKI</div>
+      <div class="sub" id="statusLine">STATE: STANDBY</div>
+      <div class="sub" id="gestureLine">PINCH → EXPAND → OPEN PALMS</div>
+    </div>
+    <div class="hud-tr">
+      <div class="sub" id="fpsLine">FPS: --</div>
+      <div class="sub" id="portalLine">PORTAL: IDLE</div>
+    </div>
+  </div>
+
+  <!-- Welcome / Start Overlay -->
+  <div class="start-overlay" id="startOverlay">
+    <div class="start-card">
+      <div class="eyebrow">BLEACH · LIVE SHADER VISUALS · MEDIAPIPE</div>
+      <h1>Bankai: Minazuki</h1>
+      <p>
+        1. <strong>Pinch</strong> thumb &amp; index to summon the white circle.<br />
+        2. <strong>Spread both hands</strong> to expand the portal around your body.<br />
+        3. <strong>Open both palms wide</strong> to flash &amp; unleash the crimson fluid portal.
+      </p>
+      <div class="start-actions">
+        <button class="btn-solid" id="startWebcamBtn" type="button">Start Webcam</button>
+        <button class="btn-outline" id="demoModeBtn" type="button">Preview Effect (No Camera)</button>
+      </div>
+      <div class="sub-action">
+        <button class="btn-link" id="uploadBtn" type="button">Or upload a photo / video</button>
+        <input type="file" id="mediaInput" accept="image/*,video/*" hidden />
+      </div>
+      <span class="note" id="startNote">100% client-side WebGL GLSL + MediaPipe (~10 MB cached in browser). No API keys.</span>
+    </div>
+  </div>
+
+  <!-- Minimal Floating Controls Bar -->
+  <nav class="controls-bar" id="controlsBar">
+    <button class="ctrl-btn primary" id="triggerBtn" type="button" title="Flash & Activate (Space)">Unleash Bankai</button>
+    <button class="ctrl-btn" id="resetBtn" type="button" title="Reset (R)">Reset</button>
+    <label class="ctrl-slider" title="Portal radius">
+      <span>Size</span>
+      <input type="range" id="sizeSlider" min="0.12" max="0.68" step="0.01" value="0.42" />
+    </label>
+    <label class="ctrl-slider" title="Crimson fluid turbulence">
+      <span>Flow</span>
+      <input type="range" id="flowSlider" min="0.4" max="2.4" step="0.05" value="1.25" />
+    </label>
+    <button class="ctrl-btn" id="flipBtn" type="button">Flip</button>
+    <button class="ctrl-btn" id="recBtn" type="button">
+      <span class="rec-dot"></span><span id="recLabel">REC</span>
+    </button>
+    <button class="ctrl-btn" id="hideBtn" type="button" title="Hide UI (H)">Hide</button>
+  </nav>
+
+  <div class="toast hidden" id="toast">UI hidden — press <kbd>H</kbd> or <kbd>Esc</kbd> to restore controls</div>
+
+  <script type="module" src="script.js"></script>
+</body>
+</html>
