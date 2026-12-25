@@ -6,7 +6,9 @@ import {
 
 const video = document.getElementById("webcam");
 const canvas = document.getElementById("glCanvas");
-const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true }) || canvas.getContext("webgl", { preserveDrawingBuffer: true });
+const gl =
+  canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: true }) ||
+  canvas.getContext("webgl", { preserveDrawingBuffer: true, antialias: true });
 
 const els = {
   startOverlay: document.getElementById("startOverlay"),
@@ -22,7 +24,7 @@ const els = {
   triggerBtn: document.getElementById("triggerBtn"),
   resetBtn: document.getElementById("resetBtn"),
   sizeSlider: document.getElementById("sizeSlider"),
-  flowSlider: document.getElementById("flowSlider"),
+  threadsSlider: document.getElementById("threadsSlider"),
   flipBtn: document.getElementById("flipBtn"),
   recBtn: document.getElementById("recBtn"),
   recLabel: document.getElementById("recLabel"),
@@ -30,8 +32,8 @@ const els = {
   toast: document.getElementById("toast"),
 };
 
-// ---------- WEBGL MINAZUKI FLUID SHADER ----------
-const VERT_SRC = `
+// ---------- SHADER 1: FULLSCREEN BACKDROP + CIRCULAR LOOM BASE + CRISP WHITE RING ----------
+const BG_VERT_SRC = `
   attribute vec2 aPos;
   varying vec2 vUv;
   void main() {
@@ -40,314 +42,69 @@ const VERT_SRC = `
   }
 `;
 
-const FRAG_SRC = `
+const BG_FRAG_SRC = `
   precision highp float;
   varying vec2 vUv;
 
   uniform sampler2D uVideo;
-  uniform sampler2D uMask;
   uniform vec2 uRes;
-  uniform vec2 uCenter;      // 0..1 screen coords
-  uniform float uRadius;     // normalized by min(res.x, res.y)
-  uniform float uTime;
-  uniform float uActivated;  // 0 = empty white ring, 1 = crimson fibrous fluid portal
-  uniform float uFlash;      // 0..1 solid cream flash rimmed in crimson
-  uniform float uFlow;
+  uniform vec2 uCenter;      // 0..1 screen coords (WebGL bottom-left origin)
+  uniform float uRadius;     // normalized by height
+  uniform float uActivated;  // 0 = normal webcam inside ring, 1 = blush loom canvas for string art
+  uniform float uFlash;      // 0..1 solid opaque white trigger flash
   uniform float uMirror;
   uniform float uHasVideo;
-  uniform float uHasMask;
-  uniform float uDemoSilhouette;
-
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
-      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
-  }
-
-  float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-    for (int i = 0; i < 5; i++) {
-      v += a * noise(p);
-      p = rot * p * 2.04 + vec2(1.7, 9.2);
-      a *= 0.5;
-    }
-    return v;
-  }
-
-  float luma(vec3 c) {
-    return dot(c, vec3(0.299, 0.587, 0.114));
-  }
-
-  // Realistic shaded bust portrait for No-Camera preview mode
-  // Returns x = portrait luminance (bright wall, dark hair/jacket, 3D shaded face), y = person mask
-  vec2 demoPortrait(vec2 uv) {
-    vec2 q = uv - vec2(0.5, 0.44);
-
-    // Bright backlit wall behind the subject
-    float wall = 0.80 + 0.09 * smoothstep(-0.38, 0.45, q.y) - 0.10 * length(q * vec2(1.05, 0.9));
-
-    // Hair volume around top & temples (natural silhouette rather than wide dome)
-    vec2 hp = vec2(q.x * 1.48, (q.y - 0.068) * 1.15);
-    float hair = smoothstep(0.145, 0.112, length(hp)) * smoothstep(-0.04, 0.04, q.y);
-
-    // Head oval
-    vec2 fp = vec2(q.x * 1.62, (q.y - 0.025) * 1.05);
-    float headDist = length(fp);
-    float face = smoothstep(0.125, 0.105, headDist);
-
-    // Soft 3D facial planes (forehead, nose bridge, cheeks, chin, eye sockets, brows, nostrils, lips)
-    float shade = 0.56;
-    vec2 e;
-    e = (q - vec2(0.0, 0.072)) / vec2(0.048, 0.028);
-    shade += 0.22 * exp(-dot(e, e)); // forehead
-    e = (q - vec2(0.0, 0.012)) / vec2(0.011, 0.036);
-    shade += 0.28 * exp(-dot(e, e)); // nose bridge
-    e = (q - vec2(-0.035, 0.006)) / vec2(0.027, 0.023);
-    shade += 0.18 * exp(-dot(e, e)); // left cheek
-    e = (q - vec2(0.035, 0.006)) / vec2(0.027, 0.023);
-    shade += 0.18 * exp(-dot(e, e)); // right cheek
-    e = (q - vec2(0.0, -0.056)) / vec2(0.023, 0.016);
-    shade += 0.15 * exp(-dot(e, e)); // chin
-
-    // Eye sockets & irises
-    e = (q - vec2(-0.029, 0.035)) / vec2(0.019, 0.010);
-    shade -= 0.36 * exp(-dot(e, e));
-    e = (q - vec2(0.029, 0.035)) / vec2(0.019, 0.010);
-    shade -= 0.36 * exp(-dot(e, e));
-    // Eyebrows
-    e = (q - vec2(-0.030, 0.054)) / vec2(0.023, 0.005);
-    shade -= 0.26 * exp(-dot(e, e));
-    e = (q - vec2(0.030, 0.054)) / vec2(0.023, 0.005);
-    shade -= 0.26 * exp(-dot(e, e));
-    // Nose base & lips
-    e = (q - vec2(0.0, -0.018)) / vec2(0.016, 0.006);
-    shade -= 0.24 * exp(-dot(e, e));
-    e = (q - vec2(0.0, -0.039)) / vec2(0.021, 0.0055);
-    shade -= 0.28 * exp(-dot(e, e));
-
-    // Jaw contour shading + textured hair fringe
-    shade *= smoothstep(0.140, 0.038, headDist) * 0.56 + 0.44;
-    float bangs = smoothstep(0.068, 0.105, q.y + 0.014 * sin(q.x * 64.0) + 0.007 * cos(q.x * 130.0));
-    float faceLit = mix(clamp(shade, 0.08, 0.90), 0.14, bangs * 0.85);
-
-    // Neck & hoodie collar
-    float neck = smoothstep(0.050, 0.038, abs(q.x)) * smoothstep(-0.18, -0.10, q.y) * smoothstep(-0.035, -0.085, q.y);
-    e = (q - vec2(0.0, -0.10)) / vec2(0.038, 0.018);
-    float neckLit = 0.30 - 0.14 * exp(-dot(e, e));
-
-    // Dark jacket shoulders with soft lapel highlight
-    vec2 sp = vec2(q.x * 0.92, (q.y + 0.34) * 1.18);
-    float shoulders = smoothstep(0.31, 0.23, length(sp));
-    float lapel = smoothstep(0.020, 0.004, abs(abs(q.x) - (0.045 + (-0.11 - q.y) * 0.28))) * smoothstep(-0.36, -0.11, q.y);
-    float jacketLit = 0.14 + 0.08 * smoothstep(0.28, 0.0, abs(q.x)) + 0.14 * lapel;
-
-    float lum = wall;
-    float msk = 0.0;
-    lum = mix(lum, jacketLit, shoulders); msk = max(msk, shoulders);
-    lum = mix(lum, neckLit, neck); msk = max(msk, neck);
-    lum = mix(lum, 0.15, hair); msk = max(msk, hair);
-    lum = mix(lum, faceLit, face); msk = max(msk, face);
-
-    return vec2(clamp(lum, 0.04, 0.96), clamp(msk, 0.0, 1.0));
-  }
-
-  float sampleLuma(vec2 uv) {
-    vec2 cuv = clamp(uv, 0.0, 1.0);
-    if (uHasVideo > 0.5) {
-      vec2 vuv = vec2(uMirror > 0.5 ? 1.0 - cuv.x : cuv.x, 1.0 - cuv.y);
-      return luma(texture2D(uVideo, vuv).rgb);
-    }
-    return demoPortrait(cuv).x;
-  }
-
-  // Organic irregular hair/sinew striations (non-uniform bunching so it NEVER looks like a rigid plaid grid)
-  float fiberLayer(vec2 p, float freqCross, float freqAlong, float warpAmt, float sharp) {
-    float nLow = fbm(vec2(p.x * 4.5, p.y * 2.2)) - 0.5;
-    float nMed = noise(vec2(p.x * 16.0 + nLow * 3.5, p.y * 5.5)) - 0.5;
-    float coord = p.x * freqCross + nLow * warpAmt + nMed * (warpAmt * 0.48);
-    float wave = sin(coord);
-    float core = pow(max(0.0, 1.0 - abs(wave)), sharp);
-    // Modulate individual strand brightness so fibers organically taper & weave
-    float bundle = 0.35 + 0.65 * noise(vec2(p.x * freqCross * 0.32 + nLow * 2.0, p.y * freqAlong));
-    return core * bundle;
-  }
 
   void main() {
     vec2 uv = vUv;
     vec2 vidUv = vec2(uMirror > 0.5 ? 1.0 - uv.x : uv.x, 1.0 - uv.y);
 
-    // Unfiltered webcam / clean dark studio backdrop outside the circle
     vec3 baseCol;
     if (uHasVideo > 0.5) {
       baseCol = texture2D(uVideo, vidUv).rgb;
     } else {
       float bgGrad = smoothstep(1.15, 0.0, length(uv - vec2(0.5, 0.48)));
-      baseCol = mix(vec3(0.06, 0.05, 0.055), vec3(0.18, 0.14, 0.13), bgGrad);
+      baseCol = mix(vec3(0.055, 0.048, 0.052), vec3(0.18, 0.145, 0.135), bgGrad);
     }
 
     float aspect = uRes.x / max(uRes.y, 1.0);
     vec2 d = vec2((uv.x - uCenter.x) * aspect, uv.y - uCenter.y);
     float dist = length(d);
-    float ang = atan(d.y, d.x);
 
-    // Crisp hard-cut circular mask with thin solid white border (matching Reel)
-    float inside = smoothstep(uRadius + 0.0022, uRadius - 0.0018, dist);
-    float ring = smoothstep(0.0038, 0.0009, abs(dist - uRadius));
-    float subtleGlow = smoothstep(0.011, 0.0, abs(dist - uRadius)) * 0.12;
+    float inside = smoothstep(uRadius + 0.0020, uRadius - 0.0018, dist);
+    float ring = smoothstep(0.0040, 0.0012, abs(dist - uRadius));
 
-    vec3 outCol = baseCol;
+    // Pale dusty-pink / warm blush loom canvas so crimson string-art chords pop cleanly
+    vec3 loomBg = vec3(0.915, 0.785, 0.795);
+    vec3 insideCol = mix(baseCol, loomBg, uActivated);
+    insideCol *= mix(1.0, 0.96 + 0.04 * (1.0 - smoothstep(0.0, uRadius, dist)), uActivated);
 
-    if (inside > 0.001) {
-      float t = uTime * 0.22 * uFlow;
+    // Opaque white flash disc (matching TouchDesigner trigger frame)
+    insideCol = mix(insideCol, vec3(0.99, 0.98, 0.98), uFlash);
 
-      // Sample live face/body luminance + Sobel gradient so threads sculpt over facial contours
-      float baseLum = sampleLuma(uv);
-      vec2 texel = 1.8 / max(uRes, vec2(1.0));
-      float lR = sampleLuma(uv + vec2(texel.x, 0.0));
-      float lL = sampleLuma(uv - vec2(texel.x, 0.0));
-      float lU = sampleLuma(uv + vec2(0.0, texel.y));
-      float lD = sampleLuma(uv - vec2(0.0, texel.y));
-      vec2 grad = vec2(lR - lL, lU - lD);
-      float edge = clamp(length(grad) * 6.0, 0.0, 1.0);
-
-      // Subject mask (enhances face/wall contrast without blacking out the face!)
-      float maskVal = 0.0;
-      if (uHasMask > 0.5) {
-        maskVal = smoothstep(0.28, 0.72, texture2D(uMask, vidUv).r);
-      } else if (uDemoSilhouette > 0.5) {
-        maskVal = demoPortrait(uv).y;
-      }
-
-      // Origin slightly below circle center; blend radial pull toward straight-up above the head
-      // so hair stretches vertically upward to the top rim while face/shoulders pull out sideways!
-      vec2 pullOrigin = d - vec2(0.0, -0.02);
-      float pullDist = length(pullOrigin);
-      vec2 rDir = pullOrigin / max(pullDist, 1e-4);
-      float upFan = smoothstep(-0.02, 0.24, d.y) * 0.62;
-      vec2 pullDir = normalize(mix(rDir, vec2(rDir.x * 0.36, 0.96), upFan));
-      vec2 pPerp = vec2(-pullDir.y, pullDir.x);
-
-      // Ultra-fine per-ray angular noise for stretched hair/face fibers
-      float rNoiseA = noise(vec2(ang * 88.0 + 1.3, 3.1));
-      float rNoiseB = noise(vec2(ang * 215.0 + sin(t * 0.5) * 0.4, 8.7));
-      float rNoiseC = noise(vec2(sin(ang * 128.0) * 1.4 + ang * 38.0, 14.2));
-      float rayWeight = clamp(rNoiseA * 0.50 + rNoiseB * 0.34 + rNoiseC * 0.26, 0.0, 1.0);
-
-      // Longer upward tension pull from hair, tight crisp detail across center of face
-      float upwardBias = 0.78 + 0.55 * smoothstep(-0.12, 0.85, pullDir.y);
-      float outerFade = smoothstep(0.03, 0.30, pullDist);
-      float pullLen = (0.045 + 0.25 * pow(max(0.0, rayWeight), 1.15)) * upwardBias * outerFade;
-      float strandBend = 0.018 * (fbm(vec2(ang * 14.0, pullDist * 4.8 - t * 0.6)) - 0.5);
-
-      // 16-tap inward smear pulls dark hair, eyebrows, jawline & shoulders outward into taut crimson threads
-      float smearDark = 0.0;
-      float smearWeight = 0.0;
-      for (int i = 1; i <= 16; i++) {
-        float fi = float(i) / 16.0;
-        vec2 off = pullDir * (fi * pullLen) + pPerp * (strandBend * fi);
-        vec2 sUv = uv - vec2(off.x / aspect, off.y);
-        float sl = sampleLuma(sUv);
-        float w = (1.0 - fi * 0.46);
-        smearDark += (1.0 - sl) * w;
-        smearWeight += w;
-      }
-      smearDark /= max(smearWeight, 0.001);
-
-      // Warp coordinates strongly by face gradient + organic FBM flow so fibers hug nose, cheeks, brow & lips
-      float organicFlow = fbm(d * 5.6 + vec2(0.0, -t * 0.30)) - 0.5;
-      vec2 warped = d + grad * 0.145 + vec2(organicFlow * 0.025, -organicFlow * 0.018);
-
-      // Polar & upward-tensioned fine threads (taut hair/sinew filaments)
-      float xTop = warped.x * 165.0 + organicFlow * 7.2;
-      float upHair = pow(max(0.0, 1.0 - abs(sin(xTop))), 5.5) * smoothstep(-0.08, 0.22, d.y);
-      float rFlow = ang * 112.0 + (rNoiseA - 0.5) * 4.5 + organicFlow * 4.2;
-      float radialMain = pow(max(0.0, 1.0 - abs(sin(rFlow))), 4.5);
-      float radialHair = pow(max(0.0, 1.0 - abs(sin(ang * 235.0 + rNoiseB * 5.0 + pullDist * 7.5))), 8.5);
-      float radialThreads = clamp(radialMain * 0.58 + radialHair * 0.65 + upHair * 0.52, 0.0, 1.1);
-
-      // Organic cross-swept crimson silk/tendon strands (warped asymmetrically so NO rigid diamond plaid!)
-      mat2 rotA = mat2(0.87, 0.49, -0.49, 0.87);
-      mat2 rotB = mat2(0.73, -0.68, 0.68, 0.73);
-      vec2 pA = rotA * warped;
-      vec2 pB = rotB * warped;
-
-      float diagA = fiberLayer(pA + vec2(0.0, t * 0.05), 145.0, 12.0, 6.4, 3.4);
-      float diagB = fiberLayer(pB - vec2(0.0, t * 0.04), 125.0, 10.0, 5.8, 3.6);
-      float diagFine = fiberLayer(pA * 1.35 + vec2(0.02, -t * 0.03), 240.0, 18.0, 5.2, 6.2);
-
-      // Vertical face-sculpting strands sweeping across forehead, nose bridge, cheeks & neck
-      float vertFace = fiberLayer(warped + vec2(0.0, -t * 0.06), 155.0, 11.0, 6.8, 3.8);
-      float vertSharp = fiberLayer(warped + vec2(0.011, -t * 0.05), 260.0, 16.0, 5.5, 6.5);
-
-      // Combined organic fibrous density + crisp etched hairlines
-      float fineThreads = clamp(diagA * 0.36 + diagB * 0.32 + vertFace * 0.42 + radialThreads * 0.52, 0.0, 1.35);
-      float crispEtch = clamp(radialHair * 0.58 + diagFine * 0.46 + vertSharp * 0.52, 0.0, 1.15);
-
-      // Satin micro-relief sheen along warped fiber ridges
-      float sheen = smoothstep(0.46, 0.96, vertFace * 0.42 + diagA * 0.34 + radialMain * 0.30);
-
-      // Blend live recognizable face luminance with pulled dark threads radiating off hair/face/shoulders
-      float wallLift = mix(0.11, 0.0, maskVal); // pale backlit pink wall behind the darker crimson person
-      float baseTone = clamp(pow(max(0.001, baseLum + wallLift), 0.90), 0.0, 1.0);
-
-      // Pull hair & silhouette shadows outward into thin sharp threads across the bright wall
-      float streakMask = clamp(smearDark * (0.42 + 1.05 * radialThreads), 0.0, 1.0);
-      float outsideWall = 1.0 - maskVal * 0.76;
-      float pulledTone = baseTone - streakMask * 0.56 * outsideWall;
-
-      // Sculpt the FACE & BODY directly with organic wavy crimson threads!
-      float faceSculpt = (fineThreads - 0.42) * mix(0.24, 0.42, maskVal) - crispEtch * 0.16 * mix(0.55, 0.95, baseTone);
-      float contourEtch = edge * (0.14 + 0.18 * radialThreads);
-      float tone = clamp(pulledTone + faceSculpt + sheen * 0.13 - contourEtch * 0.24, 0.0, 1.0);
-
-      // Minazuki monochromatic crimson-to-pale-rose color palette (calibrated to Reel)
-      vec3 cDeep = vec3(0.24, 0.016, 0.030); // rich dark blood-maroon (never crushed flat black)
-      vec3 cMid  = vec3(0.57, 0.050, 0.082); // saturated crimson
-      vec3 cRose = vec3(0.81, 0.33,  0.38);  // lit skin & taut mid-bright strands
-      vec3 cPale = vec3(0.93, 0.74,  0.77);  // pale dusty rose-pink (wall & glossy ridge sheen)
-
-      vec3 portalCol;
-      if (tone < 0.35) {
-        portalCol = mix(cDeep, cMid, tone / 0.35);
-      } else if (tone < 0.71) {
-        portalCol = mix(cMid, cRose, (tone - 0.35) / 0.36);
-      } else {
-        portalCol = mix(cRose, cPale, (tone - 0.71) / 0.29);
-      }
-
-      // Highlight taut individual fibers across dark hair/shoulders AND skin so every surface shows threadwork
-      portalCol += vec3(0.20, 0.09, 0.11) * sheen * (0.34 + 0.52 * tone);
-      portalCol = mix(portalCol, cDeep * 0.85, crispEtch * (0.18 + 0.26 * (1.0 - tone)));
-
-      // Crisp dark-crimson hair strands shooting outward across the pale wall
-      portalCol = mix(portalCol, cMid * 0.62, clamp(streakMask * radialHair * 0.58 * outsideWall, 0.0, 0.58));
-
-      // Blend normal circle -> active crimson thread portrait
-      vec3 insideCol = mix(baseCol, portalCol, uActivated);
-
-      // Trigger Flash: crisp opaque white flash disc (matching TouchDesigner frame 144)
-      vec3 flashCol = vec3(0.98, 0.97, 0.97);
-      insideCol = mix(insideCol, flashCol, uFlash);
-
-      outCol = mix(outCol, insideCol, inside);
-    }
-
-    // Razor-sharp crisp white circular outline
-    outCol += vec3(1.0, 0.98, 0.98) * ring * 0.95;
-    outCol += vec3(1.0, 0.94, 0.95) * subtleGlow * (1.0 - uActivated * 0.5);
+    vec3 outCol = mix(baseCol, insideCol, inside);
+    outCol = mix(outCol, vec3(1.0, 0.99, 0.99), ring * 0.98);
 
     gl_FragColor = vec4(outCol, 1.0);
+  }
+`;
+
+// ---------- SHADER 2: TRUE PIN-TO-PIN CRIMSON STRING-ART CHORDS (GL_LINES) ----------
+const LINE_VERT_SRC = `
+  attribute vec2 aPos;
+  attribute vec4 aColor;
+  varying vec4 vColor;
+  void main() {
+    vColor = aColor;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+  }
+`;
+
+const LINE_FRAG_SRC = `
+  precision mediump float;
+  varying vec4 vColor;
+  void main() {
+    gl_FragColor = vColor;
   }
 `;
 
@@ -361,54 +118,394 @@ function compileShader(type, src) {
   return s;
 }
 
-const prog = gl.createProgram();
-gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VERT_SRC));
-gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FRAG_SRC));
-gl.linkProgram(prog);
-gl.useProgram(prog);
+function makeProgram(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(p));
+  }
+  return p;
+}
 
+const bgProg = makeProgram(BG_VERT_SRC, BG_FRAG_SRC);
+const lineProg = makeProgram(LINE_VERT_SRC, LINE_FRAG_SRC);
+
+// Fullscreen quad buffer
 const quadBuf = gl.createBuffer();
 gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-const aPos = gl.getAttribLocation(prog, "aPos");
-gl.enableVertexAttribArray(aPos);
-gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+const bgAPos = gl.getAttribLocation(bgProg, "aPos");
 
-const u = {
-  video: gl.getUniformLocation(prog, "uVideo"),
-  mask: gl.getUniformLocation(prog, "uMask"),
-  res: gl.getUniformLocation(prog, "uRes"),
-  center: gl.getUniformLocation(prog, "uCenter"),
-  radius: gl.getUniformLocation(prog, "uRadius"),
-  time: gl.getUniformLocation(prog, "uTime"),
-  activated: gl.getUniformLocation(prog, "uActivated"),
-  flash: gl.getUniformLocation(prog, "uFlash"),
-  flow: gl.getUniformLocation(prog, "uFlow"),
-  mirror: gl.getUniformLocation(prog, "uMirror"),
-  hasVideo: gl.getUniformLocation(prog, "uHasVideo"),
-  hasMask: gl.getUniformLocation(prog, "uHasMask"),
-  demoSilhouette: gl.getUniformLocation(prog, "uDemoSilhouette"),
+const bgU = {
+  video: gl.getUniformLocation(bgProg, "uVideo"),
+  res: gl.getUniformLocation(bgProg, "uRes"),
+  center: gl.getUniformLocation(bgProg, "uCenter"),
+  radius: gl.getUniformLocation(bgProg, "uRadius"),
+  activated: gl.getUniformLocation(bgProg, "uActivated"),
+  flash: gl.getUniformLocation(bgProg, "uFlash"),
+  mirror: gl.getUniformLocation(bgProg, "uMirror"),
+  hasVideo: gl.getUniformLocation(bgProg, "uHasVideo"),
 };
 
-function createTex(unit) {
-  const tex = gl.createTexture();
-  gl.activeTexture(gl.TEXTURE0 + unit);
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
-  return tex;
+// Dynamic line buffers (supports up to 4,500 real straight pin-to-pin threads)
+const MAX_LINES = 4500;
+const linePosData = new Float32Array(MAX_LINES * 4);   // 2 verts * (x, y)
+const lineColData = new Float32Array(MAX_LINES * 8);   // 2 verts * (r, g, b, a)
+const linePosBuf = gl.createBuffer();
+const lineColBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, linePosBuf);
+gl.bufferData(gl.ARRAY_BUFFER, linePosData.byteLength, gl.DYNAMIC_DRAW);
+gl.bindBuffer(gl.ARRAY_BUFFER, lineColBuf);
+gl.bufferData(gl.ARRAY_BUFFER, lineColData.byteLength, gl.DYNAMIC_DRAW);
+const lineAPos = gl.getAttribLocation(lineProg, "aPos");
+const lineACol = gl.getAttribLocation(lineProg, "aColor");
+
+const videoTex = gl.createTexture();
+gl.activeTexture(gl.TEXTURE0);
+gl.bindTexture(gl.TEXTURE_2D, videoTex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+gl.useProgram(bgProg);
+gl.uniform1i(bgU.video, 0);
+
+// ---------- REAL-TIME CIRCULAR STRING-ART SOLVER (PRECOMPUTED LOOM TABLE) ----------
+const GRID = 108;         // 108x108 scoring grid for razor-sharp eyes, brows, nose & lips!
+const N_PINS = 240;       // 240 pins around the rim eliminates edge sawtooth gaps
+const MIN_GAP = 16;       // skip tiny adjacent rim chords so lines span cleanly
+const CHORD_STRIDE = 2;   // compact Bresenham sampling (~35 pts/chord avg) for fast solving
+
+const pinX = new Float32Array(N_PINS);
+const pinY = new Float32Array(N_PINS);
+const pinIX = new Int16Array(N_PINS);
+const pinIY = new Int16Array(N_PINS);
+
+for (let i = 0; i < N_PINS; i++) {
+  const th = (i / N_PINS) * Math.PI * 2;
+  const cx = Math.cos(th);
+  const sy = Math.sin(th);
+  pinX[i] = cx;
+  pinY[i] = sy;
+  pinIX[i] = Math.round((cx * 0.5 + 0.5) * (GRID - 1));
+  pinIY[i] = Math.round((-sy * 0.5 + 0.5) * (GRID - 1));
 }
 
-const videoTex = createTex(0);
-const maskTex = createTex(1);
-gl.uniform1i(u.video, 0);
-gl.uniform1i(u.mask, 1);
+// Flat compact chord pixel-index pool for pairs (a < b)
+const pairOffset = new Int32Array(N_PINS * N_PINS).fill(-1);
+const pairLength = new Uint8Array(N_PINS * N_PINS);
+const pixelListTmp = [];
 
-const maskCanvas = document.createElement("canvas");
-const maskCtx = maskCanvas.getContext("2d");
+for (let a = 0; a < N_PINS; a++) {
+  for (let b = a + 1; b < N_PINS; b++) {
+    const gap = Math.min(b - a, N_PINS - (b - a));
+    if (gap < MIN_GAP) continue;
+    let x0 = pinIX[a], y0 = pinIY[a];
+    const x1 = pinIX[b], y1 = pinIY[b];
+    const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1;
+    const sy = y0 < y1 ? 1 : -1;
+    let err = dx - dy;
+    let step = 0;
+    const start = pixelListTmp.length;
+    while (true) {
+      if (step % CHORD_STRIDE === 0) {
+        pixelListTmp.push(y0 * GRID + x0);
+      }
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = err * 2;
+      if (e2 > -dy) { err -= dy; x0 += sx; }
+      if (e2 < dx) { err += dx; y0 += sy; }
+      step++;
+    }
+    const len = pixelListTmp.length - start;
+    pairOffset[a * N_PINS + b] = start;
+    pairOffset[b * N_PINS + a] = start;
+    pairLength[a * N_PINS + b] = len;
+    pairLength[b * N_PINS + a] = len;
+  }
+}
+const chordPixels = new Uint16Array(pixelListTmp);
+
+// Working buffers for greedy solver
+const rawDark = new Float32Array(GRID * GRID);
+const smoothDark = new Float32Array(GRID * GRID);
+const blurTmp = new Float32Array(GRID * GRID);
+const errBuf = new Float32Array(GRID * GRID);
+const circleMask = new Float32Array(GRID * GRID);
+const faceWeight = new Float32Array(GRID * GRID);
+const usedStamp = new Int32Array(N_PINS * N_PINS);
+const chosenPinsA = new Uint16Array(MAX_LINES);
+const chosenPinsB = new Uint16Array(MAX_LINES);
+let chosenCount = 0;
+let solveId = 1;
+let hasSmoothedInit = false;
+
+// Precompute circular mask & strong central face-priority weights so facial features resolve sharply
+for (let y = 0; y < GRID; y++) {
+  const ny = 1 - ((y + 0.5) / GRID) * 2;
+  for (let x = 0; x < GRID; x++) {
+    const nx = ((x + 0.5) / GRID) * 2 - 1;
+    const r = Math.hypot(nx, ny);
+    const idx = y * GRID + x;
+    circleMask[idx] = r <= 1.0 ? 1.0 : 0.0;
+    const fr = Math.hypot(nx * 1.25, (ny - 0.08) * 1.05);
+    faceWeight[idx] = 0.88 + 0.82 * Math.max(0, 1.0 - fr / 0.62);
+  }
+}
+
+// Offscreen canvas to crop & sample the exact screen-space circle from webcam / video / image
+const sampleCanvas = document.createElement("canvas");
+sampleCanvas.width = GRID;
+sampleCanvas.height = GRID;
+const sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+
+// High-detail procedural shaded portrait for Demo Mode (No Camera)
+const demoDark = new Float32Array(GRID * GRID);
+const demoMask = new Float32Array(GRID * GRID);
+(function buildDemoPortrait() {
+  for (let y = 0; y < GRID; y++) {
+    const ny = 1 - ((y + 0.5) / GRID) * 2; // +1 top .. -1 bottom
+    for (let x = 0; x < GRID; x++) {
+      const nx = ((x + 0.5) / GRID) * 2 - 1;
+      const idx = y * GRID + x;
+
+      // Subtle bright background wall (low darkness = sparse open red threads with pale pink gaps!)
+      let lum = 0.88 - 0.06 * Math.hypot(nx, ny * 0.85);
+      let msk = 0.0;
+
+      // Dark shoulders & jacket (capped slightly so they don't starve chords from the eyes/nose/lips!)
+      const sp = Math.hypot(nx * 0.90, (ny + 0.90) * 1.16);
+      const shoulders = clamp01((0.90 - sp) / 0.14);
+      const lapel = clamp01(1.0 - Math.abs(Math.abs(nx) - (0.14 + (-0.36 - ny) * 0.25)) / 0.045) *
+                    clamp01((-0.34 - ny) / 0.08);
+      if (shoulders > 0) {
+        lum = mix(lum, 0.20 + 0.16 * lapel + 0.06 * Math.max(0, 1 - Math.abs(nx) * 1.6), shoulders);
+        msk = Math.max(msk, shoulders);
+      }
+
+      // Neck & collar shadow
+      const neck = clamp01((0.18 - Math.abs(nx)) / 0.04) *
+                   clamp01((ny + 0.52) / 0.12) *
+                   clamp01((-0.18 - ny) / 0.14);
+      if (neck > 0) {
+        const neckShade = 0.36 - 0.20 * Math.exp(-((nx / 0.14) ** 2 + ((ny + 0.26) / 0.09) ** 2));
+        lum = mix(lum, neckShade, neck);
+        msk = Math.max(msk, neck);
+      }
+
+      // Hair crown & side volume
+      const hairD = Math.hypot(nx * 1.38, (ny - 0.28) * 1.08);
+      const hair = clamp01((0.52 - hairD) / 0.07) * clamp01((ny + 0.02) / 0.15);
+      if (hair > 0) {
+        lum = mix(lum, 0.06, hair);
+        msk = Math.max(msk, hair);
+      }
+
+      // Sculpted face oval with sharper facial landmarks for string-art contrast
+      const headD = Math.hypot(nx * 1.56, (ny - 0.10) * 1.04);
+      const face = clamp01((0.48 - headD) / 0.05);
+      if (face > 0) {
+        let f = 0.64;
+        // Highlights: forehead, nose bridge, cheeks, chin
+        f += 0.26 * gauss(nx, ny, 0.0, 0.28, 0.16, 0.09);
+        f += 0.32 * gauss(nx, ny, 0.0, 0.06, 0.048, 0.13);
+        f += 0.24 * gauss(nx, ny, -0.14, 0.03, 0.10, 0.09);
+        f += 0.24 * gauss(nx, ny, 0.14, 0.03, 0.10, 0.09);
+        f += 0.22 * gauss(nx, ny, 0.0, -0.20, 0.09, 0.06);
+        // Deep high-contrast eyes, irises, brows, nose shadow & lips
+        f -= 0.56 * gauss(nx, ny, -0.115, 0.135, 0.066, 0.032);
+        f -= 0.56 * gauss(nx, ny, 0.115, 0.135, 0.066, 0.032);
+        f -= 0.44 * gauss(nx, ny, -0.118, 0.208, 0.088, 0.019);
+        f -= 0.44 * gauss(nx, ny, 0.118, 0.208, 0.088, 0.019);
+        f -= 0.42 * gauss(nx, ny, 0.0, -0.065, 0.065, 0.020);
+        f -= 0.48 * gauss(nx, ny, 0.0, -0.138, 0.090, 0.020);
+        // Crisp jawline & hair fringe
+        f *= 0.42 + 0.58 * clamp01((0.48 - headD) / 0.28);
+        const bangs = clamp01((ny - 0.29 + 0.035 * Math.sin(nx * 24.0) + 0.018 * Math.cos(nx * 50.0)) / 0.07);
+        f = mix(clamp01(f), 0.07, bangs * 0.92);
+        lum = mix(lum, f, face);
+        msk = Math.max(msk, face);
+      }
+
+      demoDark[idx] = clamp01(1.0 - lum);
+      demoMask[idx] = msk;
+    }
+  }
+})();
+
+function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+function mix(a, b, t) { return a + (b - a) * t; }
+function gauss(x, y, cx, cy, sx, sy) {
+  const dx = (x - cx) / sx;
+  const dy = (y - cy) / sy;
+  return Math.exp(-(dx * dx + dy * dy));
+}
+
+// Compute darkness map from the exact screen-space circular crop of the live video / image
+let segMaskBuf = null;
+let segMaskW = 0;
+let segMaskH = 0;
+
+function sampleCircleFromMedia(source, srcW, srcH) {
+  const aspect = canvas.width / Math.max(canvas.height, 1);
+  const cx = currentCenter[0];
+  const cy = currentCenter[1];
+  const r = currentRadius;
+
+  // Screen UV box surrounding the circle (WebGL origin bottom-left -> top-down video UV)
+  const u0 = cx - r / aspect;
+  const u1 = cx + r / aspect;
+  const vTop = 1.0 - (cy + r);     // top-down video v
+  const vBot = 1.0 - (cy - r);
+
+  sampleCtx.fillStyle = "#f2f2f2";
+  sampleCtx.fillRect(0, 0, GRID, GRID);
+  sampleCtx.save();
+  if (mirror && mode === "webcam") {
+    sampleCtx.translate(GRID, 0);
+    sampleCtx.scale(-1, 1);
+    const su = (1.0 - u1) * srcW;
+    const sw = (u1 - u0) * srcW;
+    const sv = vTop * srcH;
+    const sh = (vBot - vTop) * srcH;
+    sampleCtx.drawImage(source, su, sv, sw, sh, 0, 0, GRID, GRID);
+  } else {
+    const su = u0 * srcW;
+    const sw = (u1 - u0) * srcW;
+    const sv = vTop * srcH;
+    const sh = (vBot - vTop) * srcH;
+    sampleCtx.drawImage(source, su, sv, sw, sh, 0, 0, GRID, GRID);
+  }
+  sampleCtx.restore();
+
+  const imgData = sampleCtx.getImageData(0, 0, GRID, GRID).data;
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      const idx = y * GRID + x;
+      const p = idx * 4;
+      const lum = (imgData[p] * 0.299 + imgData[p + 1] * 0.587 + imgData[p + 2] * 0.114) / 255;
+
+      // Convert luminance to crisp darkness while gently brightening background wall via MediaPipe mask
+      let mVal = 0.5;
+      if (segMaskBuf && segMaskW > 0) {
+        const u = u0 + ((x + 0.5) / GRID) * (u1 - u0);
+        const v = vTop + ((y + 0.5) / GRID) * (vBot - vTop);
+        const sx = Math.max(0, Math.min(segMaskW - 1, Math.round((mirror && mode === "webcam" ? 1 - u : u) * (segMaskW - 1))));
+        const sy = Math.max(0, Math.min(segMaskH - 1, Math.round(v * (segMaskH - 1))));
+        mVal = segMaskBuf[sy * segMaskW + sx];
+      }
+
+      // Gently push wall lighter so pale-pink thread gaps match the Reel, while preserving face shading!
+      const wallLift = segMaskBuf ? (1.0 - mVal) * 0.18 : 0.0;
+      const adjLum = clamp01(Math.pow(clamp01(lum + wallLift), 0.92));
+      rawDark[idx] = clamp01(1.0 - adjLum);
+    }
+  }
+}
+
+// Fast local contrast / unsharp mask on darkness map so eyes, eyebrows, nose, lips & hair pop in string art
+function prepareErrorBuffer(sourceDark) {
+  const alphaT = hasSmoothedInit ? 0.45 : 1.0;
+  for (let i = 0; i < GRID * GRID; i++) {
+    smoothDark[i] += (sourceDark[i] - smoothDark[i]) * alphaT;
+  }
+  hasSmoothedInit = true;
+
+  // Quick 3x3 box blur for crisp local edge enhancement
+  for (let y = 1; y < GRID - 1; y++) {
+    const row = y * GRID;
+    for (let x = 1; x < GRID - 1; x++) {
+      const i = row + x;
+      blurTmp[i] =
+        (smoothDark[i - GRID - 1] + smoothDark[i - GRID] + smoothDark[i - GRID + 1] +
+         smoothDark[i - 1] + smoothDark[i] + smoothDark[i + 1] +
+         smoothDark[i + GRID - 1] + smoothDark[i + GRID] + smoothDark[i + GRID + 1]) / 9;
+    }
+  }
+
+  // Remap so bright walls stay light (open pale-pink gaps!) and facial features/hair pull dark chords cleanly
+  for (let i = 0; i < GRID * GRID; i++) {
+    if (circleMask[i] < 0.5) {
+      errBuf[i] = 0;
+      continue;
+    }
+    const base = smoothDark[i];
+    const detail = base - blurTmp[i];
+    let v = base + detail * 1.45;
+    v = (v - 0.08) * 1.24;
+    v = clamp01(v) * faceWeight[i];
+    errBuf[i] = v;
+  }
+}
+
+// Classic Petros Vrellis / Radon greedy circular string-art solver!
+function solveStringArt(targetLines) {
+  const maxL = Math.min(MAX_LINES, Math.max(400, Math.round(targetLines)));
+  solveId++;
+  const subtractAmt = Math.max(0.075, Math.min(0.22, 390 / maxL));
+
+  let currPin = 0;
+  chosenCount = 0;
+
+  // Candidate stride 3 on live webcam keeps solve snappy while full stride 1 gives gallery-grade static detail
+  const isLive = mode === "webcam" || mode === "video";
+  const candStride = isLive ? 3 : 1;
+
+  for (let step = 0; step < maxL; step++) {
+    let bestPin = -1;
+    let bestScore = 0.002;
+    const baseRow = currPin * N_PINS;
+    const offset = isLive ? (step % 3) : 0;
+
+    for (let next = offset; next < N_PINS; next += candStride) {
+      if (next === currPin) continue;
+      const pIdx = baseRow + next;
+      const off = pairOffset[pIdx];
+      if (off < 0 || usedStamp[pIdx] === solveId) continue;
+
+      const len = pairLength[pIdx];
+      let sum = 0.0;
+      const end = off + len;
+      for (let k = off; k < end; k++) {
+        sum += errBuf[chordPixels[k]];
+      }
+      const score = sum / len;
+      if (score > bestScore) {
+        bestScore = score;
+        bestPin = next;
+      }
+    }
+
+    if (bestPin < 0) {
+      currPin = (currPin + 37) % N_PINS;
+      continue;
+    }
+
+    const chosenIdx = baseRow + bestPin;
+    const revIdx = bestPin * N_PINS + currPin;
+    usedStamp[chosenIdx] = solveId;
+    usedStamp[revIdx] = solveId;
+
+    const off = pairOffset[chosenIdx];
+    const len = pairLength[chosenIdx];
+    const end = off + len;
+    for (let k = off; k < end; k++) {
+      const pix = chordPixels[k];
+      const nv = errBuf[pix] - subtractAmt;
+      errBuf[pix] = nv > 0 ? nv : 0;
+    }
+
+    chosenPinsA[chosenCount] = currPin;
+    chosenPinsB[chosenCount] = bestPin;
+    chosenCount++;
+    currPin = bestPin;
+  }
+  needsRender = true;
+}
 
 // ---------- STATE ----------
 let handLandmarker = null;
@@ -427,11 +524,12 @@ let currentCenter = [0.5, 0.48];
 let activated = 0.0;
 let targetActivated = 0.0;
 let flash = 0.0;
-let hasMaskFrame = false;
+let weaveProgress = 1.0; // progressive 0 -> 1 thread-weaving intro right after Bankai flash
+let needsStaticSolve = false;
+let needsRender = true; // dirty flag so settled static frames keep 60 FPS with zero wasted redraws
 
 let frameCount = 0;
 let lastFpsTick = performance.now();
-let currentFps = 0;
 let mediaRecorder = null;
 let recordedChunks = [];
 let toastTimer = null;
@@ -441,13 +539,17 @@ function resizeCanvas() {
   canvas.width = Math.floor(window.innerWidth * dpr);
   canvas.height = Math.floor(window.innerHeight * dpr);
   gl.viewport(0, 0, canvas.width, canvas.height);
+  needsRender = true;
 }
 
 function triggerBankai() {
   flash = 1.0;
   targetActivated = 1.0;
   targetRadius = parseFloat(els.sizeSlider.value);
-  targetCenter = [0.5, 0.46];
+  targetCenter = [0.5, 0.48];
+  weaveProgress = 0.08;
+  needsStaticSolve = true;
+  needsRender = true;
   els.portalLine.textContent = "PORTAL: MINAZUKI ACTIVE";
   els.statusLine.textContent = "STATE: BANKAI UNLEASHED";
 }
@@ -455,6 +557,8 @@ function triggerBankai() {
 function resetPortal() {
   targetActivated = 0.0;
   flash = 0.0;
+  weaveProgress = 0.0;
+  needsRender = true;
   if (mode === "demo") {
     targetRadius = 0.14;
     els.portalLine.textContent = "PORTAL: STANDBY RING";
@@ -528,7 +632,6 @@ async function initModels(runningMode = "VIDEO") {
 }
 
 function isHandOpen(lms) {
-  // Count extended fingers (index/middle/ring/pinky tip further from wrist than PIP)
   const wrist = lms[0];
   const pairs = [[8, 6], [12, 10], [16, 14], [20, 18]];
   let open = 0;
@@ -540,28 +643,12 @@ function isHandOpen(lms) {
   return open >= 4;
 }
 
-function uploadMaskFromResult(res) {
+function storeSegMask(res) {
   const conf = res?.confidenceMasks?.[0];
   if (!conf) return;
-  const mw = conf.width;
-  const mh = conf.height;
-  const floats = conf.getAsFloat32Array();
-  if (maskCanvas.width !== mw || maskCanvas.height !== mh) {
-    maskCanvas.width = mw;
-    maskCanvas.height = mh;
-  }
-  const imgData = maskCtx.createImageData(mw, mh);
-  const px = imgData.data;
-  for (let i = 0; i < floats.length; i++) {
-    const v = Math.max(0, Math.min(255, Math.round(floats[i] * 255)));
-    const p = i * 4;
-    px[p] = v; px[p + 1] = v; px[p + 2] = v; px[p + 3] = 255;
-  }
-  maskCtx.putImageData(imgData, 0, 0);
-  gl.activeTexture(gl.TEXTURE1);
-  gl.bindTexture(gl.TEXTURE_2D, maskTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, maskCanvas);
-  hasMaskFrame = true;
+  segMaskW = conf.width;
+  segMaskH = conf.height;
+  segMaskBuf = conf.getAsFloat32Array().slice();
 }
 
 function processHandGestures(handRes) {
@@ -605,12 +692,13 @@ async function startWebcam() {
     });
     webcamStream = stream;
     staticImg = null;
+    segMaskBuf = null;
+    hasSmoothedInit = false;
     video.src = "";
     video.srcObject = stream;
     await video.play();
     mode = "webcam";
     lastVideoTime = -1;
-    hasMaskFrame = false;
     els.startOverlay.classList.add("hidden");
   } catch (err) {
     els.startNote.textContent = "Error: " + err.message;
@@ -621,7 +709,8 @@ async function startWebcam() {
 
 function startDemo() {
   mode = "demo";
-  hasMaskFrame = false;
+  segMaskBuf = null;
+  hasSmoothedInit = false;
   els.startOverlay.classList.add("hidden");
   triggerBankai();
 }
@@ -633,6 +722,8 @@ async function handleMediaFile(file) {
     if (file.type.startsWith("video/")) {
       await initModels("VIDEO");
       staticImg = null;
+      segMaskBuf = null;
+      hasSmoothedInit = false;
       video.srcObject = null;
       video.src = URL.createObjectURL(file);
       video.loop = true;
@@ -646,12 +737,13 @@ async function handleMediaFile(file) {
       img.onload = () => {
         staticImg = img;
         mode = "image";
+        hasSmoothedInit = false;
+        segMaskBuf = null;
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, videoTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
         try {
-          const seg = imageSegmenter.segment(img);
-          uploadMaskFromResult(seg);
+          storeSegMask(imageSegmenter.segment(img));
         } catch (e) { console.warn(e); }
         els.startOverlay.classList.add("hidden");
         triggerBankai();
@@ -663,20 +755,78 @@ async function handleMediaFile(file) {
   }
 }
 
+function uploadAndDrawLines() {
+  if (chosenCount <= 0 || activated < 0.02 || flash > 0.85) return;
+
+  const drawCount = Math.max(1, Math.min(chosenCount, Math.floor(chosenCount * weaveProgress)));
+  const aspect = canvas.width / Math.max(canvas.height, 1);
+  const cx = currentCenter[0];
+  const cy = currentCenter[1];
+  const r = currentRadius;
+
+  // Dynamic alpha calibrated so single stray lines on the blush wall stay razor-clear
+  // while overlapping intersections darken all the way to coagulated dark blood-maroon!
+  const baseAlpha = Math.max(0.14, Math.min(0.30, 560 / Math.max(chosenCount, 800)));
+  const fade = activated * (1.0 - flash * 0.92);
+
+  for (let i = 0; i < drawCount; i++) {
+    const a = chosenPinsA[i];
+    const b = chosenPinsB[i];
+    const pOff = i * 4;
+    // Place endpoints 1.001x right underneath the crisp white circular outline
+    const rp = r * 1.001;
+    linePosData[pOff] = (cx + (pinX[a] * rp) / aspect) * 2 - 1;
+    linePosData[pOff + 1] = (cy + pinY[a] * rp) * 2 - 1;
+    linePosData[pOff + 2] = (cx + (pinX[b] * rp) / aspect) * 2 - 1;
+    linePosData[pOff + 3] = (cy + pinY[b] * rp) * 2 - 1;
+
+    // Deep coagulated maroon for structural shadow chords; vivid crimson for detail strands
+    const t = i / Math.max(chosenCount, 1);
+    const cr = 0.40 + 0.24 * t;
+    const cg = 0.008 + 0.020 * t;
+    const cb = 0.024 + 0.030 * t;
+    const ca = baseAlpha * (1.10 - 0.14 * t) * fade;
+
+    const cOff = i * 8;
+    lineColData[cOff] = cr; lineColData[cOff + 1] = cg; lineColData[cOff + 2] = cb; lineColData[cOff + 3] = ca;
+    lineColData[cOff + 4] = cr; lineColData[cOff + 5] = cg; lineColData[cOff + 6] = cb; lineColData[cOff + 7] = ca;
+  }
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(lineProg);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, linePosBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, linePosData.subarray(0, drawCount * 4));
+  gl.enableVertexAttribArray(lineAPos);
+  gl.vertexAttribPointer(lineAPos, 2, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, lineColBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineColData.subarray(0, drawCount * 8));
+  gl.enableVertexAttribArray(lineACol);
+  gl.vertexAttribPointer(lineACol, 4, gl.FLOAT, false, 0, 0);
+
+  gl.drawArrays(gl.LINES, 0, drawCount * 2);
+  gl.disable(gl.BLEND);
+}
+
 function loop(now) {
   requestAnimationFrame(loop);
   frameCount++;
   if (now - lastFpsTick >= 500) {
-    currentFps = Math.round((frameCount * 1000) / (now - lastFpsTick));
+    const fps = Math.round((frameCount * 1000) / (now - lastFpsTick));
     frameCount = 0;
     lastFpsTick = now;
-    els.fpsLine.textContent = `FPS: ${currentFps}`;
+    els.fpsLine.textContent = `FPS: ${fps}`;
   }
+
+  const desiredLines = parseInt(els.threadsSlider.value, 10);
 
   if ((mode === "webcam" || mode === "video") && video.readyState >= 2 && video.videoWidth > 0) {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, videoTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    needsRender = true;
 
     if (video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
@@ -686,33 +836,61 @@ function loop(now) {
         try { processHandGestures(handLandmarker.detectForVideo(video, ts)); } catch (e) { console.warn(e); }
       }
       if (imageSegmenter) {
-        try {
-          const segRes = imageSegmenter.segmentForVideo(video, ts);
-          uploadMaskFromResult(segRes);
-        } catch (e) { console.warn(e); }
+        try { storeSegMask(imageSegmenter.segmentForVideo(video, ts)); } catch (e) { console.warn(e); }
+      }
+      if (targetActivated > 0.5 && currentRadius > 0.05) {
+        sampleCircleFromMedia(video, video.videoWidth, video.videoHeight);
+        prepareErrorBuffer(rawDark);
+        solveStringArt(desiredLines);
       }
     }
+  } else if (mode === "image" && staticImg && needsStaticSolve && targetActivated > 0.5 && currentRadius > 0.05) {
+    sampleCircleFromMedia(staticImg, staticImg.naturalWidth, staticImg.naturalHeight);
+    prepareErrorBuffer(rawDark);
+    solveStringArt(desiredLines);
+    needsStaticSolve = false;
+  } else if (mode === "demo" && needsStaticSolve && targetActivated > 0.5) {
+    prepareErrorBuffer(demoDark);
+    solveStringArt(desiredLines);
+    needsStaticSolve = false;
   }
 
-  currentRadius += (targetRadius - currentRadius) * 0.14;
-  currentCenter[0] += (targetCenter[0] - currentCenter[0]) * 0.14;
-  currentCenter[1] += (targetCenter[1] - currentCenter[1]) * 0.14;
-  activated += (targetActivated - activated) * 0.12;
-  flash *= 0.86;
+  const dr = targetRadius - currentRadius;
+  const dx = targetCenter[0] - currentCenter[0];
+  const dy = targetCenter[1] - currentCenter[1];
+  const da = targetActivated - activated;
+  if (Math.abs(dr) > 0.0005 || Math.abs(dx) > 0.0005 || Math.abs(dy) > 0.0005 || Math.abs(da) > 0.001 || flash > 0.002) {
+    currentRadius = Math.abs(dr) > 0.0005 ? currentRadius + dr * 0.16 : targetRadius;
+    currentCenter[0] = Math.abs(dx) > 0.0005 ? currentCenter[0] + dx * 0.16 : targetCenter[0];
+    currentCenter[1] = Math.abs(dy) > 0.0005 ? currentCenter[1] + dy * 0.16 : targetCenter[1];
+    activated = Math.abs(da) > 0.001 ? activated + da * 0.14 : targetActivated;
+    flash = flash > 0.002 ? flash * 0.84 : 0.0;
+    needsRender = true;
+  }
+  if (targetActivated > 0.5 && weaveProgress < 1.0) {
+    weaveProgress = Math.min(1.0, weaveProgress + 0.075);
+    needsRender = true;
+  }
 
-  gl.useProgram(prog);
-  gl.uniform2f(u.res, canvas.width, canvas.height);
-  gl.uniform2f(u.center, currentCenter[0], currentCenter[1]);
-  gl.uniform1f(u.radius, currentRadius);
-  gl.uniform1f(u.time, now * 0.001);
-  gl.uniform1f(u.activated, activated);
-  gl.uniform1f(u.flash, flash);
-  gl.uniform1f(u.flow, parseFloat(els.flowSlider.value));
-  gl.uniform1f(u.mirror, mirror && mode === "webcam" ? 1.0 : 0.0);
-  gl.uniform1f(u.hasVideo, mode === "webcam" || mode === "video" || mode === "image" ? 1.0 : 0.0);
-  gl.uniform1f(u.hasMask, hasMaskFrame ? 1.0 : 0.0);
-  gl.uniform1f(u.demoSilhouette, mode === "demo" ? 1.0 : 0.0);
+  if (!needsRender) return;
+  needsRender = false;
+
+  // Pass 1: Backdrop webcam + pale blush loom inside circle + crisp white border
+  gl.useProgram(bgProg);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+  gl.enableVertexAttribArray(bgAPos);
+  gl.vertexAttribPointer(bgAPos, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform2f(bgU.res, canvas.width, canvas.height);
+  gl.uniform2f(bgU.center, currentCenter[0], currentCenter[1]);
+  gl.uniform1f(bgU.radius, currentRadius);
+  gl.uniform1f(bgU.activated, activated);
+  gl.uniform1f(bgU.flash, flash);
+  gl.uniform1f(bgU.mirror, mirror && mode === "webcam" ? 1.0 : 0.0);
+  gl.uniform1f(bgU.hasVideo, mode === "webcam" || mode === "video" || mode === "image" ? 1.0 : 0.0);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  // Pass 2: True real-time pin-to-pin straight crimson string-art chords!
+  uploadAndDrawLines();
 }
 
 function toggleRecording() {
@@ -758,9 +936,23 @@ els.mediaInput.addEventListener("change", (e) => handleMediaFile(e.target.files?
 els.triggerBtn.addEventListener("click", triggerBankai);
 els.resetBtn.addEventListener("click", resetPortal);
 els.sizeSlider.addEventListener("input", () => {
-  if (targetActivated > 0.5) targetRadius = parseFloat(els.sizeSlider.value);
+  if (targetActivated > 0.5) {
+    targetRadius = parseFloat(els.sizeSlider.value);
+    needsRender = true;
+    if (mode === "image") needsStaticSolve = true;
+  }
 });
-els.flipBtn.addEventListener("click", () => { mirror = !mirror; });
+els.threadsSlider.addEventListener("input", () => {
+  if (targetActivated > 0.5 && (mode === "demo" || mode === "image")) {
+    needsStaticSolve = true;
+    needsRender = true;
+  }
+});
+els.flipBtn.addEventListener("click", () => {
+  mirror = !mirror;
+  needsRender = true;
+  if (mode === "image") needsStaticSolve = true;
+});
 els.recBtn.addEventListener("click", toggleRecording);
 els.hideBtn.addEventListener("click", () => toggleHideUI());
 
