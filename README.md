@@ -7,9 +7,9 @@
 Real-time WebGL GLSL shader & MediaPipe live visuals recreating *Bankai: Minazuki* (**Bleach**) right inside your browser—zero TouchDesigner, zero training, and zero API keys required.
 
 ## How the Gesture Sequence Works
-1. **Pinch** thumb & index finger to summon the white-outlined circle.
+1. **Pinch** thumb & index finger to summon the crisp white-outlined circle.
 2. **Spread both hands** apart to expand the portal around your head & torso.
-3. **Open both palms wide** to trigger the cream flash & unleash the sharp interwoven crimson thread portal wrapping around your live silhouette (`ImageSegmenter`).
+3. **Open both palms wide** to trigger the white flash & sculpt your live face, hair, and shoulders in **dense interwoven crimson threads** pulling upward and outward across a dusty rose-pink backlit wall (`ImageSegmenter` + luminance gradient warping).
 
 ## Controls & Shortcuts
 - **`Space` / Unleash Bankai** — Manually trigger the flash & portal
@@ -18,5 +18,5 @@ Real-time WebGL GLSL shader & MediaPipe live visuals recreating *Bankai: Minazuk
 - **`REC`** — Record the live WebGL portal to `.webm`
 
 ## Tech Stack
-- Pure static HTML/CSS/JS + custom WebGL GLSL fragment shader rendering layered sharp interwoven crimson threads over a dark void.
+- Pure static HTML/CSS/JS + custom WebGL GLSL shader combining a 16-tap directional luminance pull smear (stretching hair/face shadows into taut threads), Sobel facial-contour warping, and organic anisotropic crimson silk/sinew striations.
 - Google MediaPipe **`HandLandmarker`** & **`ImageSegmenter`** (`selfie_segmenter.tflite`) loaded once (~10 MB) and cached by the browser.

@@ -85,121 +85,267 @@ const FRAG_SRC = `
     return v;
   }
 
-  float demoSilhouette(vec2 uv) {
-    // Stylized head & shoulders silhouette for No-Camera preview
-    vec2 p = (uv - vec2(0.5, 0.36));
-    float head = smoothstep(0.145, 0.125, length(vec2(p.x * 1.15, (p.y - 0.17) * 0.92)));
-    vec2 s = (uv - vec2(0.5, 0.08));
-    float body = smoothstep(0.32, 0.25, length(vec2(s.x * 0.85, s.y * 1.25)));
-    float neck = smoothstep(0.068, 0.052, abs(uv.x - 0.5)) * smoothstep(0.28, 0.32, uv.y) * smoothstep(0.49, 0.43, uv.y);
-    return clamp(max(max(head, body), neck), 0.0, 1.0);
+  float luma(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+  }
+
+  // Realistic shaded bust portrait for No-Camera preview mode
+  // Returns x = portrait luminance (bright wall, dark hair/jacket, 3D shaded face), y = person mask
+  vec2 demoPortrait(vec2 uv) {
+    vec2 q = uv - vec2(0.5, 0.44);
+
+    // Bright backlit wall behind the subject
+    float wall = 0.80 + 0.09 * smoothstep(-0.38, 0.45, q.y) - 0.10 * length(q * vec2(1.05, 0.9));
+
+    // Hair volume around top & temples (natural silhouette rather than wide dome)
+    vec2 hp = vec2(q.x * 1.48, (q.y - 0.068) * 1.15);
+    float hair = smoothstep(0.145, 0.112, length(hp)) * smoothstep(-0.04, 0.04, q.y);
+
+    // Head oval
+    vec2 fp = vec2(q.x * 1.62, (q.y - 0.025) * 1.05);
+    float headDist = length(fp);
+    float face = smoothstep(0.125, 0.105, headDist);
+
+    // Soft 3D facial planes (forehead, nose bridge, cheeks, chin, eye sockets, brows, nostrils, lips)
+    float shade = 0.56;
+    vec2 e;
+    e = (q - vec2(0.0, 0.072)) / vec2(0.048, 0.028);
+    shade += 0.22 * exp(-dot(e, e)); // forehead
+    e = (q - vec2(0.0, 0.012)) / vec2(0.011, 0.036);
+    shade += 0.28 * exp(-dot(e, e)); // nose bridge
+    e = (q - vec2(-0.035, 0.006)) / vec2(0.027, 0.023);
+    shade += 0.18 * exp(-dot(e, e)); // left cheek
+    e = (q - vec2(0.035, 0.006)) / vec2(0.027, 0.023);
+    shade += 0.18 * exp(-dot(e, e)); // right cheek
+    e = (q - vec2(0.0, -0.056)) / vec2(0.023, 0.016);
+    shade += 0.15 * exp(-dot(e, e)); // chin
+
+    // Eye sockets & irises
+    e = (q - vec2(-0.029, 0.035)) / vec2(0.019, 0.010);
+    shade -= 0.36 * exp(-dot(e, e));
+    e = (q - vec2(0.029, 0.035)) / vec2(0.019, 0.010);
+    shade -= 0.36 * exp(-dot(e, e));
+    // Eyebrows
+    e = (q - vec2(-0.030, 0.054)) / vec2(0.023, 0.005);
+    shade -= 0.26 * exp(-dot(e, e));
+    e = (q - vec2(0.030, 0.054)) / vec2(0.023, 0.005);
+    shade -= 0.26 * exp(-dot(e, e));
+    // Nose base & lips
+    e = (q - vec2(0.0, -0.018)) / vec2(0.016, 0.006);
+    shade -= 0.24 * exp(-dot(e, e));
+    e = (q - vec2(0.0, -0.039)) / vec2(0.021, 0.0055);
+    shade -= 0.28 * exp(-dot(e, e));
+
+    // Jaw contour shading + textured hair fringe
+    shade *= smoothstep(0.140, 0.038, headDist) * 0.56 + 0.44;
+    float bangs = smoothstep(0.068, 0.105, q.y + 0.014 * sin(q.x * 64.0) + 0.007 * cos(q.x * 130.0));
+    float faceLit = mix(clamp(shade, 0.08, 0.90), 0.14, bangs * 0.85);
+
+    // Neck & hoodie collar
+    float neck = smoothstep(0.050, 0.038, abs(q.x)) * smoothstep(-0.18, -0.10, q.y) * smoothstep(-0.035, -0.085, q.y);
+    e = (q - vec2(0.0, -0.10)) / vec2(0.038, 0.018);
+    float neckLit = 0.30 - 0.14 * exp(-dot(e, e));
+
+    // Dark jacket shoulders with soft lapel highlight
+    vec2 sp = vec2(q.x * 0.92, (q.y + 0.34) * 1.18);
+    float shoulders = smoothstep(0.31, 0.23, length(sp));
+    float lapel = smoothstep(0.020, 0.004, abs(abs(q.x) - (0.045 + (-0.11 - q.y) * 0.28))) * smoothstep(-0.36, -0.11, q.y);
+    float jacketLit = 0.14 + 0.08 * smoothstep(0.28, 0.0, abs(q.x)) + 0.14 * lapel;
+
+    float lum = wall;
+    float msk = 0.0;
+    lum = mix(lum, jacketLit, shoulders); msk = max(msk, shoulders);
+    lum = mix(lum, neckLit, neck); msk = max(msk, neck);
+    lum = mix(lum, 0.15, hair); msk = max(msk, hair);
+    lum = mix(lum, faceLit, face); msk = max(msk, face);
+
+    return vec2(clamp(lum, 0.04, 0.96), clamp(msk, 0.0, 1.0));
+  }
+
+  float sampleLuma(vec2 uv) {
+    vec2 cuv = clamp(uv, 0.0, 1.0);
+    if (uHasVideo > 0.5) {
+      vec2 vuv = vec2(uMirror > 0.5 ? 1.0 - cuv.x : cuv.x, 1.0 - cuv.y);
+      return luma(texture2D(uVideo, vuv).rgb);
+    }
+    return demoPortrait(cuv).x;
+  }
+
+  // Organic irregular hair/sinew striations (non-uniform bunching so it NEVER looks like a rigid plaid grid)
+  float fiberLayer(vec2 p, float freqCross, float freqAlong, float warpAmt, float sharp) {
+    float nLow = fbm(vec2(p.x * 4.5, p.y * 2.2)) - 0.5;
+    float nMed = noise(vec2(p.x * 16.0 + nLow * 3.5, p.y * 5.5)) - 0.5;
+    float coord = p.x * freqCross + nLow * warpAmt + nMed * (warpAmt * 0.48);
+    float wave = sin(coord);
+    float core = pow(max(0.0, 1.0 - abs(wave)), sharp);
+    // Modulate individual strand brightness so fibers organically taper & weave
+    float bundle = 0.35 + 0.65 * noise(vec2(p.x * freqCross * 0.32 + nLow * 2.0, p.y * freqAlong));
+    return core * bundle;
   }
 
   void main() {
     vec2 uv = vUv;
     vec2 vidUv = vec2(uMirror > 0.5 ? 1.0 - uv.x : uv.x, 1.0 - uv.y);
 
-    // Base webcam or moody dark demo backdrop
+    // Unfiltered webcam / clean dark studio backdrop outside the circle
     vec3 baseCol;
     if (uHasVideo > 0.5) {
       baseCol = texture2D(uVideo, vidUv).rgb;
     } else {
-      float bgGrad = smoothstep(1.2, 0.0, length(uv - vec2(0.5, 0.48)));
-      baseCol = mix(vec3(0.04, 0.03, 0.035), vec3(0.15, 0.11, 0.1), bgGrad);
-      float silBg = demoSilhouette(uv);
-      baseCol = mix(baseCol, vec3(0.05, 0.04, 0.05), silBg * 0.72);
+      float bgGrad = smoothstep(1.15, 0.0, length(uv - vec2(0.5, 0.48)));
+      baseCol = mix(vec3(0.06, 0.05, 0.055), vec3(0.18, 0.14, 0.13), bgGrad);
     }
 
     float aspect = uRes.x / max(uRes.y, 1.0);
     vec2 d = vec2((uv.x - uCenter.x) * aspect, uv.y - uCenter.y);
     float dist = length(d);
-
-    // Subtle organic jagged rim distortion when flashing / active
     float ang = atan(d.y, d.x);
-    float jag = (noise(vec2(ang * 9.0, uTime * 3.5)) - 0.5) * 0.018 * max(uFlash, uActivated * 0.35);
-    float effDist = dist + jag;
 
-    float inside = smoothstep(uRadius + 0.004, uRadius - 0.004, effDist);
-    float ring = smoothstep(0.0085, 0.0018, abs(dist - uRadius));
-    float outerHalo = smoothstep(0.045, 0.0, abs(dist - uRadius)) * 0.42;
+    // Crisp hard-cut circular mask with thin solid white border (matching Reel)
+    float inside = smoothstep(uRadius + 0.0022, uRadius - 0.0018, dist);
+    float ring = smoothstep(0.0038, 0.0009, abs(dist - uRadius));
+    float subtleGlow = smoothstep(0.011, 0.0, abs(dist - uRadius)) * 0.12;
 
     vec3 outCol = baseCol;
 
     if (inside > 0.001) {
-      float t = uTime * 0.42 * uFlow;
-      vec2 p = d * 6.5;
+      float t = uTime * 0.22 * uFlow;
 
-      // Dark silhouette mask inside portal
+      // Sample live face/body luminance + Sobel gradient so threads sculpt over facial contours
+      float baseLum = sampleLuma(uv);
+      vec2 texel = 1.8 / max(uRes, vec2(1.0));
+      float lR = sampleLuma(uv + vec2(texel.x, 0.0));
+      float lL = sampleLuma(uv - vec2(texel.x, 0.0));
+      float lU = sampleLuma(uv + vec2(0.0, texel.y));
+      float lD = sampleLuma(uv - vec2(0.0, texel.y));
+      vec2 grad = vec2(lR - lL, lU - lD);
+      float edge = clamp(length(grad) * 6.0, 0.0, 1.0);
+
+      // Subject mask (enhances face/wall contrast without blacking out the face!)
       float maskVal = 0.0;
       if (uHasMask > 0.5) {
-        maskVal = smoothstep(0.32, 0.68, texture2D(uMask, vidUv).r);
+        maskVal = smoothstep(0.28, 0.72, texture2D(uMask, vidUv).r);
       } else if (uDemoSilhouette > 0.5) {
-        maskVal = demoSilhouette(uv);
+        maskVal = demoPortrait(uv).y;
       }
 
-      // Compute sharp, razor-thin interwoven crimson threads (strings/filaments) instead of cloudy blobs
-      float w1 = fbm(p * 0.55 + vec2(0.0, -t * 0.45));
-      float w2 = fbm(p * 0.85 + vec2(4.2, t * 0.35));
+      // Origin slightly below circle center; blend radial pull toward straight-up above the head
+      // so hair stretches vertically upward to the top rim while face/shoulders pull out sideways!
+      vec2 pullOrigin = d - vec2(0.0, -0.02);
+      float pullDist = length(pullOrigin);
+      vec2 rDir = pullOrigin / max(pullDist, 1e-4);
+      float upFan = smoothstep(-0.02, 0.24, d.y) * 0.62;
+      vec2 pullDir = normalize(mix(rDir, vec2(rDir.x * 0.36, 0.96), upFan));
+      vec2 pPerp = vec2(-pullDir.y, pullDir.x);
 
-      // Layer 1: Dense vertical draping threads curving around the silhouette
-      float xFlow = p.x * 11.5 + sin(p.y * 1.15 - t * 0.8) * 1.9 + (w1 - 0.5) * 4.2;
-      float s1 = pow(max(0.0, 1.0 - abs(sin(xFlow))), 18.0);
-      float s1Fine = pow(max(0.0, 1.0 - abs(sin(xFlow * 2.15 + 1.4))), 26.0);
+      // Ultra-fine per-ray angular noise for stretched hair/face fibers
+      float rNoiseA = noise(vec2(ang * 88.0 + 1.3, 3.1));
+      float rNoiseB = noise(vec2(ang * 215.0 + sin(t * 0.5) * 0.4, 8.7));
+      float rNoiseC = noise(vec2(sin(ang * 128.0) * 1.4 + ang * 38.0, 14.2));
+      float rayWeight = clamp(rNoiseA * 0.50 + rNoiseB * 0.34 + rNoiseC * 0.26, 0.0, 1.0);
 
-      // Layer 2: Diagonal tension strings criss-crossing the portal
-      float dFlow1 = (p.x * 0.72 + p.y * 0.69) * 13.0 + (w2 - 0.5) * 3.8 + sin(p.x * 1.4 + t * 0.6) * 1.4;
-      float dFlow2 = (p.x * -0.68 + p.y * 0.73) * 11.0 + (w1 - 0.5) * 3.4 + cos(p.y * 1.3 - t * 0.55) * 1.3;
-      float s2 = pow(max(0.0, 1.0 - abs(sin(dFlow1))), 22.0);
-      float s3 = pow(max(0.0, 1.0 - abs(sin(dFlow2))), 24.0);
+      // Longer upward tension pull from hair, tight crisp detail across center of face
+      float upwardBias = 0.78 + 0.55 * smoothstep(-0.12, 0.85, pullDir.y);
+      float outerFade = smoothstep(0.03, 0.30, pullDist);
+      float pullLen = (0.045 + 0.25 * pow(max(0.0, rayWeight), 1.15)) * upwardBias * outerFade;
+      float strandBend = 0.018 * (fbm(vec2(ang * 14.0, pullDist * 4.8 - t * 0.6)) - 0.5);
 
-      // Layer 3: Radial taut strings fanning outward from the center/silhouette to the ring
-      float rFlow = ang * 34.0 + dist * 6.5 * sin(ang * 3.0 + t * 0.4) + (w2 - 0.5) * 2.4;
-      float radial = pow(max(0.0, 1.0 - abs(sin(rFlow))), 20.0) * smoothstep(0.08, 0.28, dist);
+      // 16-tap inward smear pulls dark hair, eyebrows, jawline & shoulders outward into taut crimson threads
+      float smearDark = 0.0;
+      float smearWeight = 0.0;
+      for (int i = 1; i <= 16; i++) {
+        float fi = float(i) / 16.0;
+        vec2 off = pullDir * (fi * pullLen) + pPerp * (strandBend * fi);
+        vec2 sUv = uv - vec2(off.x / aspect, off.y);
+        float sl = sampleLuma(sUv);
+        float w = (1.0 - fi * 0.46);
+        smearDark += (1.0 - sl) * w;
+        smearWeight += w;
+      }
+      smearDark /= max(smearWeight, 0.001);
 
-      // Layer 4: Thin undulating horizontal silk strands binding the vertical ones
-      float hFlow = p.y * 16.0 + sin(p.x * 1.6 + t * 0.7) * 1.5 + (w1 - 0.5) * 2.5;
-      float horiz = pow(max(0.0, 1.0 - abs(sin(hFlow))), 24.0) * 0.65;
+      // Warp coordinates strongly by face gradient + organic FBM flow so fibers hug nose, cheeks, brow & lips
+      float organicFlow = fbm(d * 5.6 + vec2(0.0, -t * 0.30)) - 0.5;
+      vec2 warped = d + grad * 0.145 + vec2(organicFlow * 0.025, -organicFlow * 0.018);
 
-      // Combine into high-contrast thread density + bright intersection hot-spots
-      float primaryThreads = clamp(s1 * 1.15 + s2 * 0.85 + s3 * 0.75 + radial * 0.75, 0.0, 2.0);
-      float fineThreads = clamp(s1Fine * 0.9 + horiz, 0.0, 1.5);
-      float knot = pow(clamp((s1 + s2 + s3 + radial) * 0.42, 0.0, 1.0), 2.8);
+      // Polar & upward-tensioned fine threads (taut hair/sinew filaments)
+      float xTop = warped.x * 165.0 + organicFlow * 7.2;
+      float upHair = pow(max(0.0, 1.0 - abs(sin(xTop))), 5.5) * smoothstep(-0.08, 0.22, d.y);
+      float rFlow = ang * 112.0 + (rNoiseA - 0.5) * 4.5 + organicFlow * 4.2;
+      float radialMain = pow(max(0.0, 1.0 - abs(sin(rFlow))), 4.5);
+      float radialHair = pow(max(0.0, 1.0 - abs(sin(ang * 235.0 + rNoiseB * 5.0 + pullDist * 7.5))), 8.5);
+      float radialThreads = clamp(radialMain * 0.58 + radialHair * 0.65 + upHair * 0.52, 0.0, 1.1);
 
-      // Near-black void background so every individual red string pops sharply!
-      vec3 voidBg = vec3(0.025, 0.002, 0.005);
-      vec3 darkCrimson = vec3(0.46, 0.01, 0.04);
-      vec3 brightString = vec3(0.96, 0.06, 0.14);
-      vec3 hotCore = vec3(1.0, 0.48, 0.52);
+      // Organic cross-swept crimson silk/tendon strands (warped asymmetrically so NO rigid diamond plaid!)
+      mat2 rotA = mat2(0.87, 0.49, -0.49, 0.87);
+      mat2 rotB = mat2(0.73, -0.68, 0.68, 0.73);
+      vec2 pA = rotA * warped;
+      vec2 pB = rotB * warped;
 
-      // Subtle deep fibrous shadow web behind sharp foreground strings
-      float ambientWeb = smoothstep(0.15, 0.85, w1 * 0.6 + w2 * 0.4) * 0.18;
-      vec3 fluid = voidBg + darkCrimson * (ambientWeb + fineThreads * 0.85);
-      fluid += brightString * primaryThreads * 0.95;
-      fluid += hotCore * knot * 0.8;
+      float diagA = fiberLayer(pA + vec2(0.0, t * 0.05), 145.0, 12.0, 6.4, 3.4);
+      float diagB = fiberLayer(pB - vec2(0.0, t * 0.04), 125.0, 10.0, 5.8, 3.6);
+      float diagFine = fiberLayer(pA * 1.35 + vec2(0.02, -t * 0.03), 240.0, 18.0, 5.2, 6.2);
 
-      // Dark silhouette inside portal, with sharp crimson strings subtly draping over and glowing along its rim
-      float silRim = smoothstep(0.08, 0.48, maskVal) * smoothstep(0.92, 0.48, maskVal);
-      vec3 silBody = vec3(0.018, 0.002, 0.004) + brightString * (s1 * 0.22 + s2 * 0.14);
-      vec3 portalCol = mix(fluid, silBody, maskVal * 0.9);
-      portalCol += mix(brightString, hotCore, 0.45) * silRim * 1.35;
+      // Vertical face-sculpting strands sweeping across forehead, nose bridge, cheeks & neck
+      float vertFace = fiberLayer(warped + vec2(0.0, -t * 0.06), 155.0, 11.0, 6.8, 3.8);
+      float vertSharp = fiberLayer(warped + vec2(0.011, -t * 0.05), 260.0, 16.0, 5.5, 6.5);
 
-      // Jagged crimson inner border rim
-      float innerRim = smoothstep(uRadius - 0.045, uRadius, effDist);
-      portalCol = mix(portalCol, vec3(0.92, 0.04, 0.11), innerRim * 0.72);
+      // Combined organic fibrous density + crisp etched hairlines
+      float fineThreads = clamp(diagA * 0.36 + diagB * 0.32 + vertFace * 0.42 + radialThreads * 0.52, 0.0, 1.35);
+      float crispEtch = clamp(radialHair * 0.58 + diagFine * 0.46 + vertSharp * 0.52, 0.0, 1.15);
 
-      // Blend empty circle -> activated crimson thread portal
+      // Satin micro-relief sheen along warped fiber ridges
+      float sheen = smoothstep(0.46, 0.96, vertFace * 0.42 + diagA * 0.34 + radialMain * 0.30);
+
+      // Blend live recognizable face luminance with pulled dark threads radiating off hair/face/shoulders
+      float wallLift = mix(0.11, 0.0, maskVal); // pale backlit pink wall behind the darker crimson person
+      float baseTone = clamp(pow(max(0.001, baseLum + wallLift), 0.90), 0.0, 1.0);
+
+      // Pull hair & silhouette shadows outward into thin sharp threads across the bright wall
+      float streakMask = clamp(smearDark * (0.42 + 1.05 * radialThreads), 0.0, 1.0);
+      float outsideWall = 1.0 - maskVal * 0.76;
+      float pulledTone = baseTone - streakMask * 0.56 * outsideWall;
+
+      // Sculpt the FACE & BODY directly with organic wavy crimson threads!
+      float faceSculpt = (fineThreads - 0.42) * mix(0.24, 0.42, maskVal) - crispEtch * 0.16 * mix(0.55, 0.95, baseTone);
+      float contourEtch = edge * (0.14 + 0.18 * radialThreads);
+      float tone = clamp(pulledTone + faceSculpt + sheen * 0.13 - contourEtch * 0.24, 0.0, 1.0);
+
+      // Minazuki monochromatic crimson-to-pale-rose color palette (calibrated to Reel)
+      vec3 cDeep = vec3(0.24, 0.016, 0.030); // rich dark blood-maroon (never crushed flat black)
+      vec3 cMid  = vec3(0.57, 0.050, 0.082); // saturated crimson
+      vec3 cRose = vec3(0.81, 0.33,  0.38);  // lit skin & taut mid-bright strands
+      vec3 cPale = vec3(0.93, 0.74,  0.77);  // pale dusty rose-pink (wall & glossy ridge sheen)
+
+      vec3 portalCol;
+      if (tone < 0.35) {
+        portalCol = mix(cDeep, cMid, tone / 0.35);
+      } else if (tone < 0.71) {
+        portalCol = mix(cMid, cRose, (tone - 0.35) / 0.36);
+      } else {
+        portalCol = mix(cRose, cPale, (tone - 0.71) / 0.29);
+      }
+
+      // Highlight taut individual fibers across dark hair/shoulders AND skin so every surface shows threadwork
+      portalCol += vec3(0.20, 0.09, 0.11) * sheen * (0.34 + 0.52 * tone);
+      portalCol = mix(portalCol, cDeep * 0.85, crispEtch * (0.18 + 0.26 * (1.0 - tone)));
+
+      // Crisp dark-crimson hair strands shooting outward across the pale wall
+      portalCol = mix(portalCol, cMid * 0.62, clamp(streakMask * radialHair * 0.58 * outsideWall, 0.0, 0.58));
+
+      // Blend normal circle -> active crimson thread portrait
       vec3 insideCol = mix(baseCol, portalCol, uActivated);
 
-      // Trigger Flash: solid off-white/cream flash with jagged crimson border!
-      vec3 flashCol = mix(vec3(0.98, 0.95, 0.91), vec3(0.85, 0.05, 0.12), smoothstep(uRadius - 0.045, uRadius, effDist));
+      // Trigger Flash: crisp opaque white flash disc (matching TouchDesigner frame 144)
+      vec3 flashCol = vec3(0.98, 0.97, 0.97);
       insideCol = mix(insideCol, flashCol, uFlash);
 
       outCol = mix(outCol, insideCol, inside);
     }
 
-    // Crisp white circular portal outline
-    outCol += vec3(1.0, 0.97, 0.96) * ring * 0.95;
-    outCol += mix(vec3(1.0, 1.0, 1.0), vec3(0.95, 0.12, 0.2), uActivated) * outerHalo;
+    // Razor-sharp crisp white circular outline
+    outCol += vec3(1.0, 0.98, 0.98) * ring * 0.95;
+    outCol += vec3(1.0, 0.94, 0.95) * subtleGlow * (1.0 - uActivated * 0.5);
 
     gl_FragColor = vec4(outCol, 1.0);
   }
