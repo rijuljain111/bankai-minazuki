@@ -126,30 +126,8 @@ const FRAG_SRC = `
     vec3 outCol = baseCol;
 
     if (inside > 0.001) {
-      float t = uTime * 0.55 * uFlow;
-      vec2 p = d * 7.2;
-
-      // Multi-layer domain-warped crimson fibrous fluid (Bankai: Minazuki!)
-      vec2 q = vec2(
-        fbm(p + vec2(0.0, t * 0.65)),
-        fbm(p + vec2(5.2, 1.3 - t * 0.5))
-      );
-      vec2 r = vec2(
-        fbm(p + 3.6 * q + vec2(1.7, 9.2) + t * 0.45),
-        fbm(p + 3.6 * q + vec2(8.3, 2.8) - t * 0.4)
-      );
-      float f = fbm(p + 3.2 * r + vec2(0.0, -t * 0.35));
-
-      // Sharp fibrous ridges / tendons
-      float fiber = pow(1.0 - abs(f * 2.0 - 1.0), 3.0);
-      float drip = fbm(vec2(p.x * 2.4, p.y * 0.75 + t * 0.9));
-
-      vec3 deepBlood = vec3(0.11, 0.004, 0.015);
-      vec3 crimson = vec3(0.76, 0.03, 0.09);
-      vec3 wetGlow = vec3(1.0, 0.24, 0.33);
-
-      vec3 fluid = mix(deepBlood, crimson, smoothstep(0.22, 0.78, f));
-      fluid = mix(fluid, wetGlow, smoothstep(0.45, 0.96, fiber) * (0.55 + 0.45 * drip));
+      float t = uTime * 0.42 * uFlow;
+      vec2 p = d * 6.5;
 
       // Dark silhouette mask inside portal
       float maskVal = 0.0;
@@ -159,16 +137,57 @@ const FRAG_SRC = `
         maskVal = demoSilhouette(uv);
       }
 
-      // Drape darker crimson shadows over silhouette core while bright fibers outline its edges!
-      float silRim = smoothstep(0.05, 0.5, maskVal) * smoothstep(0.95, 0.5, maskVal);
-      vec3 portalCol = mix(fluid, vec3(0.025, 0.003, 0.006) + fluid * 0.24, maskVal * 0.88);
-      portalCol += wetGlow * silRim * 1.15;
+      // Compute sharp, razor-thin interwoven crimson threads (strings/filaments) instead of cloudy blobs
+      float w1 = fbm(p * 0.55 + vec2(0.0, -t * 0.45));
+      float w2 = fbm(p * 0.85 + vec2(4.2, t * 0.35));
 
-      // Crimson inner border edge
-      float innerRim = smoothstep(uRadius - 0.055, uRadius, effDist);
-      portalCol = mix(portalCol, vec3(0.92, 0.08, 0.16), innerRim * 0.65);
+      // Layer 1: Dense vertical draping threads curving around the silhouette
+      float xFlow = p.x * 11.5 + sin(p.y * 1.15 - t * 0.8) * 1.9 + (w1 - 0.5) * 4.2;
+      float s1 = pow(max(0.0, 1.0 - abs(sin(xFlow))), 18.0);
+      float s1Fine = pow(max(0.0, 1.0 - abs(sin(xFlow * 2.15 + 1.4))), 26.0);
 
-      // Blend empty circle -> activated crimson portal
+      // Layer 2: Diagonal tension strings criss-crossing the portal
+      float dFlow1 = (p.x * 0.72 + p.y * 0.69) * 13.0 + (w2 - 0.5) * 3.8 + sin(p.x * 1.4 + t * 0.6) * 1.4;
+      float dFlow2 = (p.x * -0.68 + p.y * 0.73) * 11.0 + (w1 - 0.5) * 3.4 + cos(p.y * 1.3 - t * 0.55) * 1.3;
+      float s2 = pow(max(0.0, 1.0 - abs(sin(dFlow1))), 22.0);
+      float s3 = pow(max(0.0, 1.0 - abs(sin(dFlow2))), 24.0);
+
+      // Layer 3: Radial taut strings fanning outward from the center/silhouette to the ring
+      float rFlow = ang * 34.0 + dist * 6.5 * sin(ang * 3.0 + t * 0.4) + (w2 - 0.5) * 2.4;
+      float radial = pow(max(0.0, 1.0 - abs(sin(rFlow))), 20.0) * smoothstep(0.08, 0.28, dist);
+
+      // Layer 4: Thin undulating horizontal silk strands binding the vertical ones
+      float hFlow = p.y * 16.0 + sin(p.x * 1.6 + t * 0.7) * 1.5 + (w1 - 0.5) * 2.5;
+      float horiz = pow(max(0.0, 1.0 - abs(sin(hFlow))), 24.0) * 0.65;
+
+      // Combine into high-contrast thread density + bright intersection hot-spots
+      float primaryThreads = clamp(s1 * 1.15 + s2 * 0.85 + s3 * 0.75 + radial * 0.75, 0.0, 2.0);
+      float fineThreads = clamp(s1Fine * 0.9 + horiz, 0.0, 1.5);
+      float knot = pow(clamp((s1 + s2 + s3 + radial) * 0.42, 0.0, 1.0), 2.8);
+
+      // Near-black void background so every individual red string pops sharply!
+      vec3 voidBg = vec3(0.025, 0.002, 0.005);
+      vec3 darkCrimson = vec3(0.46, 0.01, 0.04);
+      vec3 brightString = vec3(0.96, 0.06, 0.14);
+      vec3 hotCore = vec3(1.0, 0.48, 0.52);
+
+      // Subtle deep fibrous shadow web behind sharp foreground strings
+      float ambientWeb = smoothstep(0.15, 0.85, w1 * 0.6 + w2 * 0.4) * 0.18;
+      vec3 fluid = voidBg + darkCrimson * (ambientWeb + fineThreads * 0.85);
+      fluid += brightString * primaryThreads * 0.95;
+      fluid += hotCore * knot * 0.8;
+
+      // Dark silhouette inside portal, with sharp crimson strings subtly draping over and glowing along its rim
+      float silRim = smoothstep(0.08, 0.48, maskVal) * smoothstep(0.92, 0.48, maskVal);
+      vec3 silBody = vec3(0.018, 0.002, 0.004) + brightString * (s1 * 0.22 + s2 * 0.14);
+      vec3 portalCol = mix(fluid, silBody, maskVal * 0.9);
+      portalCol += mix(brightString, hotCore, 0.45) * silRim * 1.35;
+
+      // Jagged crimson inner border rim
+      float innerRim = smoothstep(uRadius - 0.045, uRadius, effDist);
+      portalCol = mix(portalCol, vec3(0.92, 0.04, 0.11), innerRim * 0.72);
+
+      // Blend empty circle -> activated crimson thread portal
       vec3 insideCol = mix(baseCol, portalCol, uActivated);
 
       // Trigger Flash: solid off-white/cream flash with jagged crimson border!
