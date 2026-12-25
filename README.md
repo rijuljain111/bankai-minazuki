@@ -1,14 +1,15 @@
 # Bankai: Minazuki — Gesture-Triggered Crimson Portal
 
-Real-time WebGL GLSL shader & MediaPipe live visuals recreating *Bankai: Minazuki* (**Bleach**) right inside your browser—zero TouchDesigner, zero training, and zero API keys required.
+[![Live App](https://img.shields.io/badge/Live%20Demo-bankai--minazuki.vercel.app-dc143c?style=for-the-badge&logo=vercel&logoColor=white)](https://bankai-minazuki.vercel.app)
 
-## Live Demo
-- **Vercel:** *(will be added as soon as deployed)*
+> **Live App:** [https://bankai-minazuki.vercel.app](https://bankai-minazuki.vercel.app)
+
+Real-time WebGL GLSL shader & MediaPipe live visuals recreating *Bankai: Minazuki* (**Bleach**) right inside your browser—zero TouchDesigner, zero training, and zero API keys required.
 
 ## How the Gesture Sequence Works
 1. **Pinch** thumb & index finger to summon the white-outlined circle.
 2. **Spread both hands** apart to expand the portal around your head & torso.
-3. **Open both palms wide** to trigger the cream flash & unleash the swirling crimson fibrous fluid portal wrapping around your live silhouette (`ImageSegmenter`).
+3. **Open both palms wide** to trigger the cream flash & unleash the sharp interwoven crimson thread portal wrapping around your live silhouette (`ImageSegmenter`).
 
 ## Controls & Shortcuts
 - **`Space` / Unleash Bankai** — Manually trigger the flash & portal
@@ -17,5 +18,5 @@ Real-time WebGL GLSL shader & MediaPipe live visuals recreating *Bankai: Minazuk
 - **`REC`** — Record the live WebGL portal to `.webm`
 
 ## Tech Stack
-- Pure static HTML/CSS/JS + custom WebGL domain-warped FBM GLSL fragment shader.
+- Pure static HTML/CSS/JS + custom WebGL GLSL fragment shader rendering layered sharp interwoven crimson threads over a dark void.
 - Google MediaPipe **`HandLandmarker`** & **`ImageSegmenter`** (`selfie_segmenter.tflite`) loaded once (~10 MB) and cached by the browser.
